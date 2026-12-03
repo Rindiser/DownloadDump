@@ -135,7 +135,7 @@ const resetGlobalVariables = () => {
     typeStatus = [];
     totTypeStatus = "";
     countryField = "";
-    let catalogNummer = "";
+    catalogNummer = "";
     }
       
 
@@ -202,29 +202,45 @@ const occurrencesTrueOrFalse = (obj, lineField) => {
 const transformObject = (obj, name) => {
     obj = Object.entries(obj)
     let hold = []      
-    for (let i = 0; i < obj.length; i++) {     
-        if (!isNaN(obj[i][1])){     
-            hold[i] = {
+    for (let i = 0; i < obj.length; i++) {
+        if (!isNaN(obj[i][1])){
+            hold.push({
             [name]: obj[i][0],
             number: obj[i][1]
-            }
-        } 
+            })
+        }
     }
     // sorter lista fra flest til minst
-    hold.sort((a, b) => (a.number < b.number) ? 1 : (a.number === b.number) ? ((a.name > b.name) ? 1 : -1) : -1 )
+    hold.sort((a, b) => (b.number - a.number) || String(a[name]).localeCompare(String(b[name])))
     return hold
 }
 
 // summere opp samlingsstørrelsen på tvers av samlinger på år
 // input year, variabelen der samlingsstørrelsen for en samling er lagret
 //output akkumulativYear en array av objekter med samlingstørrelse per år [{year:1850, number:1233}, {year:1851, number: 1255}]
+// sammenligner to verdier: tall sorteres numerisk først, deretter tekst (f.eks. feilregistrerte år som '00.00.1937')
+const compareLabelValues = (la, lb) => {
+    const aNum = la !== '' && la !== null && !isNaN(la)
+    const bNum = lb !== '' && lb !== null && !isNaN(lb)
+    if (aNum && bNum) return Number(la) - Number(lb)
+    if (aNum) return -1
+    if (bNum) return 1
+    return String(la).localeCompare(String(lb))
+}
+
+// er dette et gyldig årstall (YYYY) mellom minYear og i år?
+const isValidYear = (y, minYear) => {
+    return /^\d{4}$/.test(String(y)) && Number(y) >= minYear && Number(y) <= new Date().getFullYear()
+}
+
 const calcAkkumulativtYear = (year) => {
-    year.sort((a, b) => (b.year < a.year) ? 1 : (a.year === b.year) ? ((a.number - b.number) ? 1 : -1) : -1 )
+    year.sort((a, b) => compareLabelValues(a.year, b.year))
     // akkumulativ samlingsstørrelse
     let element = 0
     let lengthTest = "" // for å test om årstallet har 4 nummer, eller blir det problemer
     const date = new Date()
     let thisYear = date.getFullYear()
+    const accYear = []
     for (let i = 0; i < year.length; i++) {
         lengthTest = ' ' + year[i].year
         if (isNaN(year[i].number) ) {
@@ -232,42 +248,44 @@ const calcAkkumulativtYear = (year) => {
         }
         else if (lengthTest.length <= 4) {
             console.log(year[i].year);
-        } else if (year[i].year > thisYear || year[i].year < 1500) {
+        } else if (!isValidYear(year[i].year, 1500)) {
             console.log(year[i].year);
         } else {
         element += year[i].number;
-        akkumulativYear[i] = {
+        // push i stedet for accYear[i], ellers blir hoppede år til null i JSON
+        accYear.push({
             year: year[i].year,
             number: element
-            }    
+            })
         }
     }
-    akkumulativYear.sort((a, b) => (b.akkumulativYear < a.akkumulativYear) ? 1 : (a.akkumulativYear === b.akkumulativYear) ? ((a.number - b.number) ? 1 : -1) : -1 )
-    return akkumulativYear
+    // lista er allerede sortert på år, så den trenger ikke sorteres på nytt
+    return accYear
 }
 // Vi tar arrayen Years og legger sammen alle årene så vi får akkumulativ størrelse
 // Denne trenger bare kjøre 1 gang etter at alle samlingene er gjennomgått, eller kjøres etter hver samling og skrive over
 const addYearsAkkumulativt = (year) => {
 
-    cloneYear = clone(year)
-    cloneYear.sort(compareValues('year')) // from small to large
+    const cloneYear = clone(year)
+    cloneYear.sort((a, b) => compareLabelValues(a.year, b.year)) // from small to large
     let element = 0
     let lengthTest = "" // for å test om årstallet har 4 nummer, eller blir det problemer
     let accYear = []
 
     let thisYear = date.getFullYear()
 
+    // bruk cloneYear (sortert) både i testen og i summeringen, ellers tester vi feil element
     for (let i = 0; i < cloneYear.length; i++) {
-        lengthTest = ' ' + year[i].year
-        if (isNaN(year[i].number) || lengthTest.length <= 4 || year[i].year > thisYear || year[i].year < 1600) {
+        lengthTest = ' ' + cloneYear[i].year
+        if (isNaN(cloneYear[i].number) || lengthTest.length <= 4 || !isValidYear(cloneYear[i].year, 1600)) {
             continue;
         } else {
             element += cloneYear[i].number;
-            accYear[i] = {
+            accYear.push({
                 year: cloneYear[i].year,
                 number: element
-            };   
-        } 
+            });
+        }
     }
     return accYear
 
@@ -301,10 +319,17 @@ const sumData = (arr, currentArr, sortby = 'value') => {
         return (acc[key].number += number, acc);
     }, {}));  
     
+    // objektene har ikke feltet 'key', men f.eks. 'country' eller 'year', så vi henter verdien av det feltet som ikke er 'number'
+    const label = (obj) => {
+        const k = Object.keys(obj).find(k => k !== 'number')
+        return k === undefined ? '' : obj[k]
+    }
+    const compareLabel = (a, b) => compareLabelValues(label(a), label(b))
+
     if(sortby === 'value'){
-        res.sort((a, b) => (b.number - a.number) ? 1 : (a.number === b.number) ? ((a.key > b.key) ? 1 : -1) : -1 )
+        res.sort((a, b) => (b.number - a.number) || compareLabel(a, b))
     } else {
-        res.sort((a, b) => (b.key < a.key) ? 1 : (a.key === b.key) ? ((a.number - b.number) ? 1 : -1) : -1 )  
+        res.sort((a, b) => compareLabel(a, b) || (a.number - b.number))
     }
     return res
 }
@@ -332,11 +357,12 @@ const sumYesNo = (total,denne) => {
         fs.writeFile(path.join( basePath, 'data', museum, "statData.json"), jsonContent, 'utf8', function (err) {
             if (err) {
                 console.log("An error occured while writing JSON Object to File.");
-                return console.log(err);
+                console.log(err);
+                return reject(err);
             }
-        })
-
+            // vent til fila er skrevet før vi går videre, så to skrivinger ikke overlapper
             resolve('finished');
+        })
     })
 }
 
@@ -357,7 +383,9 @@ async function processLineByLine(fileWithPath, currentColl, collList, museum) {
     let linesCount = 0
     // går igennom fila for å finner ut hvilken kolonne de forskejllige temaene står i 
     readInterface.on('line', (line) => {    
-        const  arrayLine = line.split("\t"); //lag en arry splittet på tab         
+        // fjern eventuell BOM (UTF-8) i starten av tittellinja, ellers finner vi ikke første kolonne
+        if (linesCount === 0) line = line.replace(/^﻿/, '')
+        const  arrayLine = line.split("\t"); //lag en arry splittet på tab
         if (linesCount === 0) {
             catalogNummer = arrayLine.indexOf('catalogNumber')
             countryField = arrayLine.indexOf('country')
@@ -388,9 +416,17 @@ async function processLineByLine(fileWithPath, currentColl, collList, museum) {
                     if (arrayLine[yearField].includes('-')) {
                         modifiedDate = arrayLine[yearField].substring(0,arrayLine[yearField].indexOf('-'))
                         year = countOccurrences(year, modifiedDate)
+                    } else if (/^\d{4}$/.test(arrayLine[yearField].trim())) {
+                        // rent årstall uten '-', f.eks. fra kolonnen 'year'
+                        modifiedDate = arrayLine[yearField].trim()
+                        year = countOccurrences(year, modifiedDate)
                     }
                 } else {
                     modifiedDate = arrayLine[yearField]
+                    // tell bare rene årstall (YYYY) for disse filene
+                    if (/^\d{4}$/.test(modifiedDate.trim())) {
+                        year = countOccurrences(year, modifiedDate.trim())
+                    }
                 }
 
                 const thisYear = date.getFullYear()
@@ -500,6 +536,8 @@ async function processLineByLine(fileWithPath, currentColl, collList, museum) {
         akkumulativYear.length = 0
         hasCoordinates[0].yes = 0
         hasCoordinates[1].no = 0
+        // nytt array, ellers får neste samling med seg problemene fra denne
+        currentProblems = []
 
         statObject = clone(statObject2) // lager et "nyt" template statObject
 
@@ -523,28 +561,43 @@ async function processMediaLineByLine(mediaFileWithPath, currentColl, samlingsOb
         })
         // for å lagre databasestørrelsen; teller antall linjer i fila
         let linesCount = 0
-        // går igennom fila for å finner ut hvilken kolonne de forskejllige temaene står i 
-        readInterface.on('line', (line) => { 
-            const  arrayLine = line.toLowerCase().split("\t"); //lag en array splittet på tab   
+        // kolonnen som identifiserer objektet bildet hører til
+        let objectField = -1
+        // unike objekter med bilde i denne samlingen
+        const objectsWithImage = new Set()
+        // går igennom fila for å finner ut hvilken kolonne de forskejllige temaene står i
+        readInterface.on('line', (line) => {
+            // fjern eventuell BOM (UTF-8) i starten av tittellinja, ellers blir 'coreid' ikke funnet
+            if (linesCount === 0) line = line.replace(/^﻿/, '')
+            const  arrayLine = line.toLowerCase().split("\t"); //lag en array splittet på tab
             // header row
             if (linesCount === 0) {
-                stillImageField = arrayLine.indexOf('identifier')         
-            }
-            if (linesCount !== 0) { // Etter tittellinja 
-                // der det er flere bilder av samme objekt skal vi bare telle en de
-                let imageLastLine = ""
-                if(imageLastLine !== arrayLine[stillImageField]){
-                    hasImage ++ 
-                    imageLastLine = arrayLine[stillImageField]
+                // bruk objekt-id hvis den finnes, ellers bilde-identifier som før
+                for (const name of ['coreid', 'catalognumber', 'id', 'identifier']) {
+                    if (arrayLine.indexOf(name) !== -1) {
+                        objectField = arrayLine.indexOf(name)
+                        break
+                    }
                 }
-            }  
-        linesCount++; // on each linebreak, add +1 to 'linesCount'    
+                console.log('media object column: ' + chalk.blue(objectField === -1 ? 'none' : arrayLine[objectField]));
+            }
+            if (linesCount !== 0 && objectField !== -1) { // Etter tittellinja
+                // der det er flere bilder av samme objekt skal vi bare telle en de
+                const objectId = arrayLine[objectField]
+                if (objectId) {
+                    objectsWithImage.add(objectId)
+                }
+            }
+        linesCount++; // on each linebreak, add +1 to 'linesCount'
 
         }).on('close', () => {
+            hasImage = objectsWithImage.size
             // legge sammen bildene per del samling en totalsum
             totHasImage = totHasImage + hasImage
             samlingsObj[currentColl.name][5].media.stillImage = hasImage
             samlingsObj['total'][5].media.stillImage = totHasImage
+            // lagre også i totObject, ellers overskrives totalen av neste samling i processLineByLine
+            totObject[5].media.stillImage = totHasImage
             samlingsObj = clone(samlingsObj) // deep clone
             hasImage = 0
 
@@ -566,45 +619,53 @@ const main = async function (file, museum)  {
     // her skal den lese igjennom hver fil og returnere poster som er registrer
     // https://codepen.io/rustydev/pen/GBKGKG?editors=0010
     try {
-        for (i = 1, len = file.length; i < len; i++) {
+        for (let i = 1, len = file.length; i < len; i++) {
 
             if (file[i].name) {
                 const currentColl = file[i]
-                fileWithPath = path.join( basePath, 'data', museum, currentColl.name + currentColl.occurrenceFileSuffix)
+                const fileWithPath = path.join( basePath, 'data', museum, currentColl.name + currentColl.occurrenceFileSuffix)
 
-                mediaFileWithPath = path.join( basePath, 'data', museum, currentColl.name + "_media.txt") 
-                mediaFileNotMovedMusit = path.join(mediaBasePath, 'musitDumps', currentColl.zipFileName, currentColl.zipFileName + currentColl.mediaFile + '.txt') 
+                const mediaFileWithPath = path.join( basePath, 'data', museum, currentColl.name + "_media.txt")
+                const mediaFileNotMovedMusit = path.join(mediaBasePath, 'musitDumps', currentColl.zipFileName, currentColl.zipFileName + currentColl.mediaFile + '.txt')
+                // bare for corema-samlinger, ellers null (før ble stien fra forrige corema-samling brukt)
+                let mediaFileNotMovedCorema = null
                 if(currentColl.source === 'corema'){
                     mediaFileNotMovedCorema = path.join(mediaBasePath, 'coremaDumper_forPortal', currentColl.akronym, 'multimedia.txt')
                 }
-                
-                multiMediaFileWithPath = path.join( basePath, 'data', museum, currentColl.name + "_multimedia.txt") 
-    
+
+                const multiMediaFileWithPath = path.join( basePath, 'data', museum, currentColl.name + "_multimedia.txt")
+
                 // test om fila fins før vi prøver å lage stat
+                let collStats = null
                 if (fs.existsSync(fileWithPath)) {
                     // collectionsIncluded.collectionsIncluded[i-1] = file[i].name
                     collectionsIncluded.collectionsIncluded.push(file[i].name)
-                    collList = collectionsIncluded
-                    const samlingsObj = await processLineByLine(fileWithPath, currentColl, collList, museum);
-                    await saveObjectToFile(samlingsObj, museum)
-                    
+                    const collList = collectionsIncluded
+                    collStats = await processLineByLine(fileWithPath, currentColl, collList, museum);
+                    await saveObjectToFile(collStats, museum)
+
                 } else {
-                    console.log(chalk.red('Denne fila eksisterer ikke: ' + fileWithPath)); 
+                    console.log(chalk.red('Denne fila eksisterer ikke: ' + fileWithPath));
                 }
-                if (fs.existsSync(mediaFileWithPath)) {
-                    const imageResults = await processMediaLineByLine(mediaFileWithPath, currentColl, samlingsObj);   
-                    await saveObjectToFile(imageResults, museum)
+
+                // uten statistikk for samlingen kan vi ikke legge til bilder, hopp over mediefila
+                let mediaFile = null
+                if (!collStats) {
+                    console.log(chalk.red('Hopper over media, ingen statistikk for: ' + currentColl.name));
+                } else if (fs.existsSync(mediaFileWithPath)) {
+                    mediaFile = mediaFileWithPath
                 } else if (fs.existsSync(mediaFileNotMovedMusit)) {
-                    const imageResults = await processMediaLineByLine(mediaFileNotMovedMusit, currentColl, samlingsObj);   
-                    await saveObjectToFile(imageResults, museum)
+                    mediaFile = mediaFileNotMovedMusit
                 } else if (fs.existsSync(multiMediaFileWithPath)) {
-                    const imageResults = await processMediaLineByLine(multiMediaFileWithPath, currentColl, samlingsObj);   
-                    await saveObjectToFile(imageResults, museum)
-                } else if (fs.existsSync(mediaFileNotMovedCorema)) {
-                    const imageResults = await processMediaLineByLine(mediaFileNotMovedCorema, currentColl, samlingsObj);   
-                    await saveObjectToFile(imageResults, museum)
-                }else {
+                    mediaFile = multiMediaFileWithPath
+                } else if (mediaFileNotMovedCorema && fs.existsSync(mediaFileNotMovedCorema)) {
+                    mediaFile = mediaFileNotMovedCorema
+                } else {
                     console.log(chalk.red('Denne fila eksisterer ikke: ' + mediaFileWithPath));
+                }
+                if (mediaFile) {
+                    const imageResults = await processMediaLineByLine(mediaFile, currentColl, collStats);
+                    await saveObjectToFile(imageResults, museum)
                 }
             }
         }
