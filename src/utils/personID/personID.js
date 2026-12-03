@@ -1,85 +1,105 @@
+'use strict';
+// Builds a de-duplicated "ID<TAB>Name" list of people (collectors and
+// identifiers) from a DarwinCore occurrence file.
+//
+// Usage: node src/utils/personID/personID.js [collectionName]
+// Without an argument, entry 3 of fileListNhm is used.
+
 const readline = require('readline');
 const fs = require('fs');
-const fileList = require('./fileList');
-const path = 'src/data/renamed/nhm/'
-console.log('vi starter');
-let OutFile = 'Person&ID'
+const path = require('path');
+const prodOrTest = require('../../prodOrTest');
 
+const dataPath = 'src/data/renamed/nhm/';
+const outFileName = 'Person&ID';
+const defaultFileIndex = 3;
 
+const requiredColumns = ['recordedBy', 'recordedById', 'identifiedBy', 'identifiedById'];
 
+// Name fields can hold several people separated by "," or "|" (DwC convention);
+// ID fields use the same separators in the same order.
+const splitList = (value) => (value || '').split(/[|,]/).map((s) => s.trim());
 
-const getNamesID = (path,occuranceFile) => {
-    occuranceFile = path + occuranceFile + '_occurrence.txt'
-    console.log(occuranceFile);
-    if (fs.existsSync(occuranceFile)) {
-        // 1. let igjennom resourcerelationship og plukk ut alle MUSI Tnr. og alle UUIDer
-        const readInterface = readline.createInterface({
-            input: fs.createReadStream(occuranceFile),
-            console: false
-        })
-        
-        let count = 0  
-        let currentLine = []
-        let nameArray = []
-        let tempLine = ''
-        let exstraNames = []
-        let tempName = {}
-        let uniqueNames = ''
+// Adds every id -> name pair from one name/id field pair to the map.
+// Pairs are only added when the number of names and ids match,
+// so a name is never attached to the wrong ID.
+const addPairs = (people, namesField, idsField) => {
+    if (!idsField || !idsField.trim()) return;
+    const names = splitList(namesField);
+    const ids = splitList(idsField);
+    if (names.length !== ids.length) return;
+    ids.forEach((id, i) => {
+        if (id && names[i]) people.set(id, names[i]);
+    });
+};
 
-        // Les MUSIT fila linje for linje
-        readInterface.on('line', function(line) {
-            count++
-            if (count === 1) {
-                // header row 
-    
-                let Header = line.split('\t')
-                indexOfRecordedBy = Header.indexOf('recordedBy')
-                indexOfRecordedByID = Header.indexOf('recordedById')
-                indexOfIdentifiedBy = Header.indexOf('identifiedBy')
-                indexOfIdentifiedByID = Header.indexOf('identifiedById')
-
-            } else {
-                currentLine = line.split('\t')
-                if (currentLine[indexOfRecordedBy].includes(',') || currentLine[indexOfIdentifiedBy].includes(',') ){
-                    // exstraNames = urrentLine[indexOfRecordedBy].split(',')
-                    // console.log(currentLine[indexOfRecordedBy]);
-                //    tempLine = exstraNames[]
-                } else {
-                    if(currentLine[indexOfRecordedByID]){
-                        // legg til i objektet
-                        tempName[currentLine[indexOfRecordedByID]] = currentLine[indexOfRecordedBy]
-                    }
-                    if (currentLine[indexOfIdentifiedByID]){
-                         // legg til i objektet
-                        tempName[currentLine[indexOfIdentifiedByID]] = currentLine[indexOfIdentifiedBy]
-                    }
-                }
-            
-
-            }
-        }).on('close', function () {
-            for (const property in tempName) {
-                uniqueNames = uniqueNames + property + '\t' + tempName[property] + '\n'
-              }
-
-
-            OutFile = path + OutFile + '.txt'
-            const writeStream = fs.createWriteStream(OutFile);
-            const pathName = writeStream.path;
-            writeStream.write(uniqueNames)
-            writeStream.end()
-            
-            writeStream.on('finish', () => {
-                console.log(`wrote all the array data to file ${pathName}`);
-                tsvItems = ''
-                });
-        
-                // handle the errors on the write process
-            writeStream.on('error', (err) => {
-                console.error(`There is an error writing the file ${pathName} => ${err}`)
-            });
-        })
+const getCollectionName = () => {
+    if (process.argv[2]) return process.argv[2];
+    const fileList = require(path.join(prodOrTest(), '/utils/fileListNhm'));
+    const entry = fileList[defaultFileIndex];
+    if (!entry || !entry.name) {
+        throw new Error(`fileListNhm has no entry at index ${defaultFileIndex}`);
     }
-}
+    return entry.name;
+};
 
-getNamesID(path, fileList[3].name, OutFile)
+const getNamesID = (folder, collectionName) => {
+    const occurrenceFile = path.join(folder, collectionName + '_occurrence.txt');
+    console.log('Reading ' + occurrenceFile);
+    if (!fs.existsSync(occurrenceFile)) {
+        console.error(`File not found: ${occurrenceFile}`);
+        process.exitCode = 1;
+        return;
+    }
+
+    const readInterface = readline.createInterface({
+        input: fs.createReadStream(occurrenceFile),
+        crlfDelay: Infinity,
+    });
+
+    const people = new Map();
+    let index = null;
+    let aborted = false;
+
+    readInterface.on('line', (line) => {
+        if (aborted) return;
+        const columns = line.split('\t');
+        if (index === null) {
+            // header row
+            index = {};
+            const missing = [];
+            for (const col of requiredColumns) {
+                index[col] = columns.indexOf(col);
+                if (index[col] === -1) missing.push(col);
+            }
+            if (missing.length) {
+                console.error(`Missing column(s) in ${occurrenceFile}: ${missing.join(', ')}`);
+                process.exitCode = 1;
+                aborted = true;
+                readInterface.close();
+            }
+            return;
+        }
+        addPairs(people, columns[index.recordedBy], columns[index.recordedById]);
+        addPairs(people, columns[index.identifiedBy], columns[index.identifiedById]);
+    }).on('close', () => {
+        if (aborted) return;
+        let output = '';
+        for (const [id, name] of people) {
+            output += id + '\t' + name + '\n';
+        }
+
+        const outFile = path.join(folder, outFileName + '.txt');
+        const writeStream = fs.createWriteStream(outFile);
+        writeStream.on('error', (err) => {
+            console.error(`There is an error writing the file ${outFile} => ${err}`);
+            process.exitCode = 1;
+        });
+        writeStream.on('finish', () => {
+            console.log(`Wrote ${people.size} people to ${outFile}`);
+        });
+        writeStream.end(output);
+    });
+};
+
+getNamesID(dataPath, getCollectionName());
